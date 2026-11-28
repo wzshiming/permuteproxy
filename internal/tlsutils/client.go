@@ -4,18 +4,18 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 )
 
-func NewClient(metadata url.Values) (*tls.Config, error) {
-	config := &tls.Config{ServerName: metadata.Get(KeyServerName)}
-	if skipVerify, _ := strconv.ParseBool(metadata.Get(KeySkipVerify)); skipVerify {
+// NewClient builds a client config from the tls options of a layer.
+func NewClient(opts map[string]string) (*tls.Config, error) {
+	config := &tls.Config{ServerName: opts[KeyServerName]}
+	if skipVerify, _ := strconv.ParseBool(opts[KeySkipVerify]); skipVerify {
 		config.InsecureSkipVerify = true
 		return config, nil
 	}
-	if caFile := metadata.Get(KeyCAFile); caFile != "" {
+	if caFile := opts[KeyCAFile]; caFile != "" {
 		data, err := os.ReadFile(caFile)
 		if err != nil {
 			return nil, err

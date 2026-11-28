@@ -13,7 +13,6 @@ import (
 	"golang.org/x/net/quic"
 
 	"github.com/wzshiming/permuteproxy"
-	"github.com/wzshiming/permuteproxy/internal/protoutils"
 	"github.com/wzshiming/permuteproxy/internal/tlsutils"
 )
 
@@ -27,10 +26,9 @@ var maxIdle time.Duration
 const keepAlive = 10 * time.Second
 
 func NewAdapter(opts permuteproxy.Options) (*permuteproxy.AdapterFuncs, error) {
-	values := protoutils.Values(opts)
 	// Each side builds only its own config: dialers read the CA file, listeners the key material.
 	clientConfig := sync.OnceValues(func() (*quic.Config, error) {
-		config, err := tlsutils.NewClient(values)
+		config, err := tlsutils.NewClient(opts)
 		if err != nil {
 			return nil, err
 		}
@@ -48,7 +46,7 @@ func NewAdapter(opts permuteproxy.Options) (*permuteproxy.AdapterFuncs, error) {
 				return dial(ctx, carrier, config, shared)
 			},
 			ListenPacket: func(ctx context.Context, carrier func(context.Context) (net.PacketConn, error)) (net.Listener, error) {
-				config, err := tlsutils.NewServer(values)
+				config, err := tlsutils.NewServer(opts)
 				if err != nil {
 					return nil, err
 				}

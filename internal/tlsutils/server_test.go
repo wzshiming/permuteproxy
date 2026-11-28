@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"math/big"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,7 +20,7 @@ import (
 )
 
 func TestNewServerTurnsToAcmeOnAcmeHost(t *testing.T) {
-	config, err := NewServer(url.Values{"tls_acme_host": {"proxy.test"}})
+	config, err := NewServer(map[string]string{"tls_acme_host": "proxy.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +54,7 @@ func TestNewServerReadsAcmeCertificatesFromCacheDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "proxy.test+token"), entry, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config, err := NewServer(url.Values{"tls_acme_host": {"proxy.test"}, "tls_acme_cache_dir": {dir}})
+	config, err := NewServer(map[string]string{"tls_acme_host": "proxy.test", "tls_acme_cache_dir": dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +85,7 @@ func TestNewServerACMEHostPolicy(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "acme_account+key"), []byte("unusable"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			config, err := NewServer(url.Values{"tls_acme_host": {tt.hosts}, "tls_acme_cache_dir": {dir}})
+			config, err := NewServer(map[string]string{"tls_acme_host": tt.hosts, "tls_acme_cache_dir": dir})
 			if err != nil {
 				t.Fatal(err)
 			}

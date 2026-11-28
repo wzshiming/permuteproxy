@@ -7,16 +7,14 @@ import (
 	"sync"
 
 	"github.com/wzshiming/permuteproxy"
-	"github.com/wzshiming/permuteproxy/internal/protoutils"
 	"github.com/wzshiming/permuteproxy/internal/tlsutils"
 )
 
 func NewAdapter(opts permuteproxy.Options) (*permuteproxy.AdapterFuncs, error) {
-	values := protoutils.Values(opts)
 	// Each side's config is built where it is needed: the CA file only by dialers, key material
 	// only by listeners.
 	clientConfig := sync.OnceValues(func() (*tls.Config, error) {
-		config, err := tlsutils.NewClient(values)
+		config, err := tlsutils.NewClient(opts)
 		if err != nil {
 			return nil, err
 		}
@@ -45,7 +43,7 @@ func NewAdapter(opts permuteproxy.Options) (*permuteproxy.AdapterFuncs, error) {
 				return conn, nil
 			},
 			Listen: func(ctx context.Context, carrier func(context.Context) (net.Listener, error)) (net.Listener, error) {
-				config, err := tlsutils.NewServer(values)
+				config, err := tlsutils.NewServer(opts)
 				if err != nil {
 					return nil, err
 				}
