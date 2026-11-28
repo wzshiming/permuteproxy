@@ -86,31 +86,23 @@ func (c Chain) resolve() (*resolved, error) {
 		}
 		r.specs[i] = spec
 	}
-	var avail Plane
+	avail, stream, packet := Plane(0), network, network
 	if network == "" {
 		if len(r.layers) == 0 {
 			return nil, fmt.Errorf("endpoint: network required without layers: %w", ErrInvalidChain)
 		}
 		inner := r.specs[len(r.specs)-1]
-		avail = inner.Requires | inner.Preserves
-		if avail&Stream != 0 {
-			r.stream = "tcp"
-		}
-		if avail&Packet != 0 {
-			r.packet = "udp"
-		}
-	} else {
-		ns, ok := lookupNetwork(network)
-		if !ok {
-			return nil, fmt.Errorf("network %q: unknown: %w", network, ErrInvalidChain)
-		}
+		avail, stream, packet = inner.Requires|inner.Preserves, "tcp", "udp"
+	} else if ns, ok := lookupNetwork(network); ok {
 		avail = ns.Plane
-		if avail&Stream != 0 {
-			r.stream = network
-		}
-		if avail&Packet != 0 {
-			r.packet = network
-		}
+	} else {
+		return nil, fmt.Errorf("network %q: unknown: %w", network, ErrInvalidChain)
+	}
+	if avail&Stream != 0 {
+		r.stream = stream
+	}
+	if avail&Packet != 0 {
+		r.packet = packet
 	}
 	if err := r.offer(avail); err != nil {
 		return nil, err
