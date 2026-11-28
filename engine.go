@@ -183,16 +183,11 @@ func (n defaultNetwork) Listen(ctx context.Context, network, address string) (ne
 	if ns.Listen == "" {
 		return impl.Listen(ctx, network, address)
 	}
-	t, err := TransportEngine{Base: n}.Transport(Chain{Endpoint: Endpoint{Network: base, Address: address}})
-	if err != nil {
-		return nil, err
+	ln, closer, err := once(n, Chain{Endpoint: Endpoint{Network: base, Address: address}}, func(t Transport) (net.Listener, error) { return t.Listen(ctx) })
+	if err != nil || closer == nil {
+		return ln, err
 	}
-	ln, err := t.Listen(ctx)
-	if err != nil {
-		closeIf(t)
-		return nil, err
-	}
-	return listenerCloser{ln, closeBoth(ln, t)}, nil
+	return listenerCloser{ln, closer}, nil
 }
 
 func (n defaultNetwork) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
@@ -200,16 +195,11 @@ func (n defaultNetwork) ListenPacket(ctx context.Context, network, address strin
 	if ns.Listen == "" {
 		return impl.ListenPacket(ctx, network, address)
 	}
-	t, err := TransportEngine{Base: n}.Transport(Chain{Endpoint: Endpoint{Network: base, Address: address}})
-	if err != nil {
-		return nil, err
+	pc, closer, err := once(n, Chain{Endpoint: Endpoint{Network: base, Address: address}}, func(t Transport) (net.PacketConn, error) { return t.ListenPacket(ctx) })
+	if err != nil || closer == nil {
+		return pc, err
 	}
-	pc, err := t.ListenPacket(ctx)
-	if err != nil {
-		closeIf(t)
-		return nil, err
-	}
-	return packetCloser{pc, closeBoth(pc, t)}, nil
+	return packetCloser{pc, closer}, nil
 }
 
 // Lossy forwards what network's implementation reports, and reports a network whose Dial expression loses datagram boundaries.
@@ -234,27 +224,31 @@ func orDefault(n Network) Network {
 
 // dialOnce builds c's adapter chain over base for one dial on plane; the conn's Close releases what was built.
 func dialOnce(ctx context.Context, base Network, c Chain, plane Plane) (net.Conn, error) {
-	t, err := TransportEngine{Base: base}.Transport(c)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := t.Dial(ctx, plane)
-	if err != nil {
-		closeIf(t)
-		return nil, err
-	}
-	if _, ok := t.(io.Closer); !ok {
-		return conn, nil
+	conn, closer, err := once(base, c, func(t Transport) (net.Conn, error) { return t.Dial(ctx, plane) })
+	if err != nil || closer == nil {
+		return conn, err
 	}
 	if pc, ok := conn.(net.PacketConn); ok {
-		return netutils.ConnWithProcess(packetConnCloser{conn, pc, closeBoth(conn, t)}, conn), nil
+		return netutils.ConnWithProcess(packetConnCloser{conn, pc, closer}, conn), nil
 	}
-	return netutils.ConnWithCloser(conn, closeBoth(conn, t)), nil
+	return netutils.ConnWithCloser(conn, closer), nil
 }
 
-// closeBoth closes c and then what t owns, both once.
-func closeBoth(c io.Closer, t Transport) func() error {
-	return sync.OnceValue(func() error { return errors.Join(c.Close(), closeIf(t)) })
+// once builds c's adapter chain over base for one call of open. closer closes what open returned and
+// then what was built, both once; it is nil when nothing was built that needs releasing.
+func once[T io.Closer](base Network, c Chain, open func(Transport) (T, error)) (v T, closer func() error, err error) {
+	t, err := TransportEngine{Base: base}.Transport(c)
+	if err != nil {
+		return v, nil, err
+	}
+	if v, err = open(t); err != nil {
+		closeIf(t)
+		return v, nil, err
+	}
+	if _, ok := t.(io.Closer); !ok {
+		return v, nil, nil
+	}
+	return v, sync.OnceValue(func() error { return errors.Join(v.Close(), closeIf(t)) }), nil
 }
 
 type listenerCloser struct {
