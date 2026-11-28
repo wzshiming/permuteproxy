@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/net/quic"
+
+	"github.com/wzshiming/permuteproxy/internal/netutils"
 )
 
 // linger bounds how long a closed dialed conn keeps its connection for the peer to end its side.
@@ -25,19 +27,19 @@ type conn struct {
 	local, remote   net.Addr
 	release         func()
 	readMu, writeMu sync.Mutex // a stream takes one Read and one Write at a time
-	rd, wd          *deadline
+	rd, wd          *netutils.Deadline
 	closed          atomic.Bool
 	once            sync.Once
 }
 
 func newConn(stream *quic.Stream, local, remote net.Addr, release func()) *conn {
-	return &conn{stream: stream, local: local, remote: remote, release: release, rd: newDeadline(), wd: newDeadline()}
+	return &conn{stream: stream, local: local, remote: remote, release: release, rd: netutils.NewDeadline(), wd: netutils.NewDeadline()}
 }
 
 func (c *conn) Read(b []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
-	done := c.rd.wait()
+	done := c.rd.Context().Done()
 	if expired(done) {
 		return 0, c.opError("read", os.ErrDeadlineExceeded)
 	}
@@ -52,7 +54,7 @@ func (c *conn) Read(b []byte) (int, error) {
 func (c *conn) Write(b []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	done := c.wd.wait()
+	done := c.wd.Context().Done()
 	if expired(done) {
 		return 0, c.opError("write", os.ErrDeadlineExceeded)
 	}
@@ -82,8 +84,8 @@ func (c *conn) Close() error {
 	c.once.Do(func() {
 		c.closed.Store(true)
 		// Stopping the deadlines ends a blocked Read or Write, so the stream is closed under their locks.
-		c.rd.stop()
-		c.wd.stop()
+		c.rd.Stop()
+		c.wd.Stop()
 		c.writeMu.Lock()
 		c.stream.CloseWrite()
 		c.writeMu.Unlock()
@@ -127,18 +129,18 @@ func (c *conn) RemoteAddr() net.Addr {
 }
 
 func (c *conn) SetDeadline(t time.Time) error {
-	c.rd.set(t)
-	c.wd.set(t)
+	c.rd.Set(t)
+	c.wd.Set(t)
 	return nil
 }
 
 func (c *conn) SetReadDeadline(t time.Time) error {
-	c.rd.set(t)
+	c.rd.Set(t)
 	return nil
 }
 
 func (c *conn) SetWriteDeadline(t time.Time) error {
-	c.wd.set(t)
+	c.wd.Set(t)
 	return nil
 }
 
@@ -166,67 +168,4 @@ func expired(done <-chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-// deadline closes its channel once its time passes, as net.Pipe's does; a later time renews it, until stop.
-type deadline struct {
-	mu      sync.Mutex
-	timer   *time.Timer
-	done    chan struct{}
-	stopped bool
-}
-
-func newDeadline() *deadline {
-	return &deadline{done: make(chan struct{})}
-}
-
-func (d *deadline) set(t time.Time) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.stopped {
-		return
-	}
-	d.stopTimer()
-	passed := expired(d.done)
-	if t.IsZero() {
-		if passed {
-			d.done = make(chan struct{})
-		}
-		return
-	}
-	if dur := time.Until(t); dur > 0 {
-		if passed {
-			d.done = make(chan struct{})
-		}
-		done := d.done
-		d.timer = time.AfterFunc(dur, func() { close(done) })
-		return
-	}
-	if !passed {
-		close(d.done)
-	}
-}
-
-// stop closes the channel for good.
-func (d *deadline) stop() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.stopped = true
-	d.stopTimer()
-	if !expired(d.done) {
-		close(d.done)
-	}
-}
-
-func (d *deadline) stopTimer() {
-	if d.timer != nil && !d.timer.Stop() {
-		<-d.done // the timer has fired: wait until it has closed done
-	}
-	d.timer = nil
-}
-
-func (d *deadline) wait() <-chan struct{} {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.done
 }

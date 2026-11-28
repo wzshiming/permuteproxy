@@ -47,8 +47,8 @@ func NewSessions(dial func(ctx context.Context, peer net.Addr) (net.Conn, error)
 		ctx:           ctx,
 		cancel:        cancel,
 		chunks:        make(chan chunk),
-		readDeadline:  newDeadline(),
-		writeDeadline: newDeadline(),
+		readDeadline:  NewDeadline(),
+		writeDeadline: NewDeadline(),
 		peers:         map[sessionKey]*session{},
 	}
 }
@@ -85,8 +85,8 @@ type sessions struct {
 	cancel        context.CancelFunc
 	chunks        chan chunk
 	readers       sync.WaitGroup
-	readDeadline  *deadline
-	writeDeadline *deadline
+	readDeadline  *Deadline
+	writeDeadline *Deadline
 
 	mu        sync.Mutex
 	peers     map[sessionKey]*session
@@ -98,7 +98,7 @@ func (s *sessions) WriteTo(b []byte, addr net.Addr) (int, error) {
 	if addr == nil {
 		return 0, errMissingPeer
 	}
-	sess, err := s.open(addr, s.writeDeadline.context())
+	sess, err := s.open(addr, s.writeDeadline.Context())
 	if err != nil {
 		return 0, err
 	}
@@ -265,7 +265,7 @@ func (s *sessions) evictLocked() net.Conn {
 }
 
 func (s *sessions) ReadFrom(b []byte) (int, net.Addr, error) {
-	expired := s.readDeadline.context()
+	expired := s.readDeadline.Context()
 	switch {
 	case s.ctx.Err() != nil:
 		return 0, nil, net.ErrClosed
@@ -313,7 +313,7 @@ func (s *sessions) SetDeadline(t time.Time) error {
 }
 
 func (s *sessions) SetReadDeadline(t time.Time) error {
-	s.readDeadline.set(t)
+	s.readDeadline.Set(t)
 	return nil
 }
 
@@ -321,7 +321,7 @@ func (s *sessions) SetReadDeadline(t time.Time) error {
 func (s *sessions) SetWriteDeadline(t time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.writeDeadline.set(t)
+	s.writeDeadline.Set(t)
 	s.writeTime = t
 	for _, sess := range s.peers {
 		if sess.conn != nil {
@@ -329,45 +329,4 @@ func (s *sessions) SetWriteDeadline(t time.Time) error {
 		}
 	}
 	return nil
-}
-
-// deadline is a movable instant whose context ends once it passes.
-type deadline struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	cancel context.CancelFunc
-	timer  *time.Timer
-}
-
-func newDeadline() *deadline {
-	d := &deadline{}
-	d.ctx, d.cancel = context.WithCancel(context.Background())
-	return d
-}
-
-// context ends when the deadline passes; moving the deadline keeps it unless it already ended.
-func (d *deadline) context() context.Context {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.ctx
-}
-
-// set moves the deadline to t; the zero time clears it.
-func (d *deadline) set(t time.Time) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.timer != nil && !d.timer.Stop() {
-		<-d.ctx.Done()
-	}
-	d.timer = nil
-	if d.ctx.Err() != nil {
-		d.ctx, d.cancel = context.WithCancel(context.Background())
-	}
-	switch wait := time.Until(t); {
-	case t.IsZero():
-	case wait > 0:
-		d.timer = time.AfterFunc(wait, d.cancel)
-	default:
-		d.cancel()
-	}
 }
