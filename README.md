@@ -46,6 +46,8 @@ A command client fills `%h` with the host, or the socket path of a unix address,
 
 `nc:` is the command client of netcat over tcp, udp and unix sockets, stream or datagram, run behind what follows the scheme, so `nc:ssh jump` runs it on `jump`.
 
+An SSH server has no channel for udp, so the `ssh` client carries it through commands it runs on the server. It first runs one relay per socket, under perl or, where there is no perl, python3: the relay binds a single udp socket that reaches and hears any peer and keeps each datagram whole. A server that runs no relay is reached through netcat instead, `nc -u -w 30 %h %p` once per peer, whose output keeps no datagram boundaries; since the client cannot tell which it gets before it connects, no layer is carried over its udp. `udp_relay=auto`, as in `ssh://user@host?udp_relay=auto`, asks for the relay alone (`udp_relay=perl` and `udp_relay=python3` pick its interpreter) and fails where there is none, so SOCKS5 associations and QUIC run over it; `udp_command` names the command run per peer and tries no relay. Both work against a stock OpenSSH server that lets the user run commands.
+
 The same URI serves the proxy on one side and dials through it on the other:
 
 ```go

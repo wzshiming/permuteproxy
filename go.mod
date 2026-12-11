@@ -14,8 +14,8 @@ require (
 	github.com/wzshiming/shadowsocks v0.6.0
 	github.com/wzshiming/socks4 v0.6.0
 	github.com/wzshiming/socks5 v0.10.0
-	github.com/wzshiming/sshd v0.3.0
-	github.com/wzshiming/sshproxy v0.7.0
+	github.com/wzshiming/sshd v0.4.1
+	github.com/wzshiming/sshproxy v0.8.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 )

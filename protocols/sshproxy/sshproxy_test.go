@@ -212,7 +212,7 @@ func TestFailedTargetsKeepTheConnection(t *testing.T) {
 		pc.SetReadDeadline(time.Now().Add(10 * time.Second))
 		buf := make([]byte, 256)
 		got, _, err := pc.ReadFrom(buf)
-		if want := "nc -u -w 30 198.51.100.7 53|" + msg; err != nil || string(buf[:got]) != want {
+		if want := "198.51.100.7 53|" + msg; err != nil || string(buf[:got]) != want {
 			t.Fatalf("udp reply %q, %v; want %q", buf[:got], err, want)
 		}
 	}

@@ -46,7 +46,7 @@ func init() {
 }
 
 func TestUDPDialRoundTripsThroughExec(t *testing.T) {
-	up := newUpstream()
+	up := newBareUpstream()
 	n := dialServer(t, &clientBase{}, serveExec(t, up), withCredentials())
 	conn, err := n.DialContext(timeout(t), "udp", "198.51.100.7:53")
 	if err != nil {
@@ -60,7 +60,7 @@ func TestUDPDialRoundTripsThroughExec(t *testing.T) {
 }
 
 func TestUDPListenPacketTagsEachPeer(t *testing.T) {
-	n := dialServer(t, &clientBase{}, serveExec(t, newUpstream()), withCredentials())
+	n := dialServer(t, &clientBase{}, serveExec(t, newBareUpstream()), withCredentials())
 	pc, err := n.ListenPacket(timeout(t), "udp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestUDPWriteEndsAtDeadlineOrCloseWhileExecWaits(t *testing.T) {
 }
 
 func TestUDPWritesOverASilentConnectionLeaveNoGoroutines(t *testing.T) {
-	up, base := newUpstream(), &clientBase{}
+	up, base := newBareUpstream(), &clientBase{}
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	go func() {
@@ -196,27 +196,40 @@ func TestUDPWritesOverASilentConnectionLeaveNoGoroutines(t *testing.T) {
 }
 
 func TestUDPRefusesInvalidPeersBeforeAnyChannel(t *testing.T) {
-	up, base := newUpstream(), &clientBase{}
-	n := dialServer(t, base, serveExec(t, up), withCredentials())
-	ctx := timeout(t)
-	pc, err := n.ListenPacket(ctx, "udp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc.Close()
-	for _, address := range []string{"-oProxyCommand=x:1", "a b:1", "a;b:1", "host:65536", "host:x", "host"} {
-		if _, err := pc.WriteTo([]byte("hi"), netutils.NewNetAddr("udp", address)); err == nil || errors.Is(err, permuteproxy.ErrUnsupported) {
-			t.Errorf("WriteTo(%q) = %v, want the peer refused", address, err)
-		}
-		if conn, err := n.DialContext(ctx, "udp", address); err == nil || errors.Is(err, permuteproxy.ErrUnsupported) {
-			if conn != nil {
-				conn.Close()
+	for name, opts := range map[string]permuteproxy.Options{
+		"netcat":  withCredentials(),
+		"command": withCredentials("udp_command", "nc -u %h %p"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			up, base := newBareUpstream(), &clientBase{}
+			n := dialServer(t, base, serveExec(t, up), opts)
+			ctx := timeout(t)
+			invalid := []string{"-oProxyCommand=x:1", "a b:1", "a;b:1", "host:65536", "host:x", "host"}
+			for _, address := range invalid {
+				if conn, err := n.DialContext(ctx, "udp", address); err == nil || errors.Is(err, permuteproxy.ErrUnsupported) {
+					if conn != nil {
+						conn.Close()
+					}
+					t.Errorf("dial udp %q = %v, want the peer refused", address, err)
+				}
 			}
-			t.Errorf("dial udp %q = %v, want the peer refused", address, err)
-		}
-	}
-	if base.dials.Load() != 0 || up.dials.Load() != 0 {
-		t.Fatalf("client dials %d, server commands %d; want the peers refused before any I/O", base.dials.Load(), up.dials.Load())
+			if base.dials.Load() != 0 || up.probes.Load() != 0 {
+				t.Fatalf("client dials %d, relays asked for %d; want the dials refused before any I/O", base.dials.Load(), up.probes.Load())
+			}
+			pc, err := n.ListenPacket(ctx, "udp", ":0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			for _, address := range invalid {
+				if _, err := pc.WriteTo([]byte("hi"), netutils.NewNetAddr("udp", address)); err == nil || errors.Is(err, permuteproxy.ErrUnsupported) {
+					t.Errorf("WriteTo(%q) = %v, want the peer refused", address, err)
+				}
+			}
+			if up.dials.Load() != 0 {
+				t.Fatalf("server commands %d, want the peers refused before any command", up.dials.Load())
+			}
+		})
 	}
 }
 
@@ -260,7 +273,7 @@ func TestSSHBaseRefusesPacketsOfLayersKeepingBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.(io.Closer).Close()
-	ctx := timeout(t)
+	ctx, before := timeout(t), framedBinds.Load()
 	conn, err := n.DialContext(ctx, "tcp", "127.0.0.1:1")
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +286,7 @@ func TestSSHBaseRefusesPacketsOfLayersKeepingBoundaries(t *testing.T) {
 	if _, err := n.ListenPacket(ctx, "udp", ":0"); !errors.Is(err, permuteproxy.ErrUnsupported) {
 		t.Fatalf("listen packet udp = %v, want ErrUnsupported", err)
 	}
-	if framedBinds.Load() != 0 || up.dials.Load() != 0 {
-		t.Fatalf("framed binds %d, server commands %d; want the layer never handed the ssh client's datagrams", framedBinds.Load(), up.dials.Load())
+	if got := framedBinds.Load() - before; got != 0 || up.dials.Load() != 0 {
+		t.Fatalf("framed binds %d, server commands %d; want the layer never handed the ssh client's datagrams", got, up.dials.Load())
 	}
 }

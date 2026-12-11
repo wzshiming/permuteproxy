@@ -91,7 +91,6 @@ var underived = map[string]struct {
 	"test-derive-variant":       {relayNetworks, map[string]string{"udp4": "dgram+cmd:relay %h %p"}},
 	"test-derive-unknown":       {relayNetworks, map[string]string{"bogus": "cmd:relay %a"}},
 	"test-derive-nonbase":       {relayNetworks, map[string]string{"test-cmd": "cmd:relay %a"}},
-	"test-derive-listed":        {[]string{"tcp", "cmd", "udp"}, map[string]string{"udp": "dgram+cmd:relay %h %p"}},
 	"test-derive-unparsable":    {relayNetworks, map[string]string{"udp": "relay %h %p"}},
 	"test-derive-unknown-layer": {relayNetworks, map[string]string{"udp": "bogus+dgram+cmd:relay %h %p"}},
 	"test-derive-proxy-layer":   {relayNetworks, map[string]string{"udp": "test-http+cmd:relay %h %p"}},
@@ -138,6 +137,18 @@ func init() {
 	for name, d := range underived {
 		RegisterLayer(name, derivingProxy(name, Stream, 0, d.networks, d.derive, dialRelay))
 	}
+	// test-derive-listed lists udp and derives it too, as a client does whose options pick how udp is carried.
+	listed := derivingProxy("test-derive-listed", Stream|Packet, 0, []string{"tcp", "cmd", "udp"}, udp, dialRelay)
+	derive := listed.NewClient
+	listed.NewClient = func(opts Options) (*ClientFuncs, error) {
+		funcs, err := derive(opts)
+		funcs.ListenPacket = func(context.Context, Transport, Network, string, string) (net.PacketConn, error) {
+			record("test-derive-listed.listenpacket")
+			return nil, errors.New("not derived")
+		}
+		return funcs, err
+	}
+	RegisterLayer("test-derive-listed", listed)
 }
 
 // derivingClient builds the client of c over a fake base and forgets the calls the build made.
@@ -170,7 +181,6 @@ func TestClientRefusalsNameTheDeriveEntry(t *testing.T) {
 	e := ClientEngine{Base: &fakeNet{name: "base"}}
 	for scheme, want := range map[string]string{
 		"test-derive-variant":    `network "udp4" in Derive: not one of the base networks`,
-		"test-derive-listed":     `network "udp" in Derive: also listed in Networks`,
 		"test-derive-unparsable": `network "udp" in Derive: `,
 		"test-derive-unlisted":   `network "udp" in Derive: "test-cmd" is not listed in Networks`,
 		"test-derive-unmet":      `network "udp" in Derive: `,
@@ -629,4 +639,35 @@ func TestDerivedLossyRefusesPacketToLayers(t *testing.T) {
 	}
 	conn.Close()
 	assertCalls(t, "test-dtls.client")
+}
+
+func TestDeriveServesAListedNetworkAheadOfListenPacket(t *testing.T) {
+	n := derivingClient(t, mk("", "test-derive-listed"))
+	if l, ok := n.(LossyNetwork); !ok || !l.Lossy("udp") {
+		t.Fatalf("Lossy(udp) = false, want the derivation through dgram reported")
+	}
+	conn, err := n.DialContext(context.Background(), "udp", "198.51.100.7:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	got, err := conn.Read(buf)
+	if want := "relay 198.51.100.7 53|hi"; err != nil || string(buf[:got]) != want {
+		t.Fatalf("Read() = %q, %v; want %q from the derived expression", buf[:got], err, want)
+	}
+	pc, err := n.ListenPacket(context.Background(), "udp", ":0")
+	if err != nil {
+		t.Fatalf("ListenPacket() = %v, want the derived sessions", err)
+	}
+	pc.Close()
+	for _, call := range calls {
+		if call == "test-derive-listed.listenpacket" {
+			t.Fatalf("calls = %v, want ListenPacket never asked for a derived network", calls)
+		}
+	}
 }

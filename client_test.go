@@ -195,6 +195,7 @@ func TestClientReportsLossyFromLayerSpec(t *testing.T) {
 		lossy  map[string]bool
 	}{
 		{"test-lossy-proxy", map[string]bool{"udp": true, "udp6": true, "unixgram": true, "tcp": false, "unix": false, "bogus": false}},
+		{"test-lossy-client", map[string]bool{"udp": true, "udp6": true, "unixgram": true, "tcp": false, "unix": false, "bogus": false}},
 		{"test-socks5", map[string]bool{"udp": false, "unixgram": false, "tcp": false}},
 	}
 	for _, tt := range tests {

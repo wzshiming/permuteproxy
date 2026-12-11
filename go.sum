@@ -26,8 +26,12 @@ github.com/wzshiming/socks5 v0.10.0 h1:gmq2jZJOBPBVys6oBXzY2huIva/1JsKUUv7J4oVEx
 github.com/wzshiming/socks5 v0.10.0/go.mod h1:CQfuBXYdbnle2JuBG7eQT+XnyPTeTb8OTVFn4IGHHos=
 github.com/wzshiming/sshd v0.3.0 h1:B8AVB5UHV4mVjQlgNn/PQoZa99mFiK0ARb7PBMtoXS4=
 github.com/wzshiming/sshd v0.3.0/go.mod h1:6pFrAv5SW3mtKsdH9RcS4MZJgJEudHiXPTUBKZ5MxLA=
+github.com/wzshiming/sshd v0.4.1 h1:SV1c+Bm12V/3vwEqefcL3MUfC1U2LAZni+8Qr0nWOFE=
+github.com/wzshiming/sshd v0.4.1/go.mod h1:dWIffbs7EMtLcAqiJNdUljti3zy75O9mNhFD3oIJrks=
 github.com/wzshiming/sshproxy v0.7.0 h1:QOJ6sutrFG1Ax0NSryHVoXnsGB0kyq4D9FgJwUA/afE=
 github.com/wzshiming/sshproxy v0.7.0/go.mod h1:fJSwky5H8hO7+ND5UbROtkK1z5JPyoIDSFFJOhjKHbk=
+github.com/wzshiming/sshproxy v0.8.0 h1:+49wR7ol4sTZwXRfXAbdf7wCy5sJdGlv9FeS0RoYcj4=
+github.com/wzshiming/sshproxy v0.8.0/go.mod h1:CiPUjcWLSVpGMy5hwrEG0vkPqS6X8NF9192WXf+66CI=
 github.com/wzshiming/trie v0.4.0 h1:djOmioql3Zkd1DoUhj5AbQghW3K4o+lvPl4uL2Gi0no=
 github.com/wzshiming/trie v0.4.0/go.mod h1:c9thxXTh4KcGkejt4sUsO4c5GUmWpxeWzOJ7AZJaI+8=
 golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=

@@ -315,6 +315,8 @@ var uncoveredClients = map[string]LayerSpec{
 	"test-client-kept-no-dial":   declaredProxy(0, Stream, &ClientFuncs{ListenPacket: failListenPacket}, nil),
 	"test-client-no-packet":      declaredProxy(Packet, 0, &ClientFuncs{Dial: failDial}, nil),
 	"test-client-kept-no-packet": declaredProxy(0, Packet, &ClientFuncs{Dial: failDial}, nil),
+	"test-client-lossy-stream":   declaredProxy(Stream|Packet, 0, &ClientFuncs{Dial: failDial, ListenPacket: failListenPacket, Lossy: Stream | Packet}, nil),
+	"test-client-lossy-unheld":   declaredProxy(Stream, 0, &ClientFuncs{Dial: failDial, Lossy: Packet}, nil),
 }
 
 // declaredServer is a proxy providing Stream over the planes it requires or preserves, whose NewServer returns funcs and err as given.
@@ -377,6 +379,15 @@ func init() {
 	lossyProxy := fakeProxy("test-lossy-proxy", Stream, Stream|Packet, 0, "", "")
 	lossyProxy.Lossy = Packet
 	RegisterLayer("test-lossy-proxy", lossyProxy)
+	// test-lossy-client declares on its client what test-lossy-proxy declares on its layer.
+	lossyClient := fakeProxy("test-lossy-client", Stream, Stream|Packet, 0, "", "")
+	newClient := lossyClient.NewClient
+	lossyClient.NewClient = func(opts Options) (*ClientFuncs, error) {
+		funcs, err := newClient(opts)
+		funcs.Lossy = Packet
+		return funcs, err
+	}
+	RegisterLayer("test-lossy-client", lossyClient)
 	RegisterLayer("test-ss", fakeProxy("test-ss", 0, 0, Stream|Packet, "username", "password"))
 	anyProxy := fakeProxy("test-any", Stream, Stream, 0, "username", "password")
 	anyProxy.NewClient, anyProxy.Networks = nil, nil

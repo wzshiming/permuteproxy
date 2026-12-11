@@ -11,13 +11,12 @@ import (
 func init() {
 	permuteproxy.RegisterLayer("ssh", permuteproxy.LayerSpec{
 		Requires:    permuteproxy.Stream,
-		Provides:    permuteproxy.Stream | permuteproxy.Packet,
-		Lossy:       permuteproxy.Packet,
+		Provides:    permuteproxy.Stream | permuteproxy.Packet, // the client reports whether its udp keeps datagram boundaries, which its options decide
 		OptionKeys:  options,
 		UsernameKey: KeyUsername,
 		PasswordKey: KeyPassword,
 		DefaultPort: "22",
-		Networks:    []string{"tcp", "unix", "cmd"},
+		Networks:    []string{"tcp", "udp", "unix", "cmd"},
 		NewClient:   NewClient,
 		NewServer:   NewServer,
 	})

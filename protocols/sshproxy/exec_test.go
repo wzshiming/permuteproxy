@@ -79,6 +79,8 @@ var programs = map[string]func(c *command, argv []string) error{
 		c.far.Write([]byte("bye"))
 		return nil
 	},
+	"sh":     fakeRelay,
+	"no-sh":  func(*command, []string) error { return exitCode(127) }, // sh on a server that has no perl nor python3
 	"sleep":  drain,
 	"linger": drain,
 	"stall":  drain, // its exec request waits for the reply until upstream.released closes
@@ -118,6 +120,8 @@ func relay(c *command, _ []string) error {
 type upstream struct {
 	permuteproxy.NetworkFuncs
 	dials    atomic.Int32
+	bare     bool         // it has no perl nor python3, so its sh runs no relay
+	probes   atomic.Int32 // the relays a bare upstream was asked for, which count as no command
 	commands chan *command
 	stalls   chan string // the line of each stall command whose exec request arrived
 	released chan struct{}
@@ -127,14 +131,28 @@ func newUpstream() *upstream {
 	return &upstream{commands: make(chan *command, 64), stalls: make(chan string, 64), released: make(chan struct{})}
 }
 
+// newBareUpstream is an upstream whose server runs no relay, as one without perl and python3.
+func newBareUpstream() *upstream {
+	up := newUpstream()
+	up.bare = true
+	return up
+}
+
 func (u *upstream) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if network != "cmd" {
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}
-	u.dials.Add(1)
 	argv, err := shlex.Split(address)
 	if err != nil || len(argv) == 0 || programs[argv[0]] == nil {
+		u.dials.Add(1)
 		return nil, fmt.Errorf("no program runs %q", address)
+	}
+	probe := u.bare && argv[0] == "sh"
+	if probe {
+		argv[0] = "no-sh"
+		u.probes.Add(1)
+	} else {
+		u.dials.Add(1)
 	}
 	if argv[0] == "stall" {
 		u.stalls <- address
@@ -151,7 +169,9 @@ func (u *upstream) DialContext(ctx context.Context, network, address string) (ne
 		far.Close()
 		close(c.done)
 	}()
-	u.commands <- c
+	if !probe {
+		u.commands <- c
+	}
 	if argv[0] == "plain" || argv[0] == "linger" {
 		// A conn that is not a netutils.Process, whose exit nobody can tell.
 		return struct{ net.Conn }{c}, nil
@@ -1231,14 +1251,10 @@ func TestExecOffRefusesSessionsAndKeepsTcp(t *testing.T) {
 			if !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
 				t.Fatalf("cmd dial = %v, want the session refused as prohibited", err)
 			}
-			// A udp dial opens its session on the first write.
-			udp, err := n.DialContext(ctx, "udp", "198.51.100.7:53")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer udp.Close()
-			if _, err := udp.Write([]byte("hi")); !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
-				t.Fatalf("udp write = %v, want the session refused as prohibited", err)
+			// A udp dial opens the session of its relay, and a refusal is no reason to try netcat.
+			refused = nil
+			if _, err := n.DialContext(ctx, "udp", "198.51.100.7:53"); !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
+				t.Fatalf("udp dial = %v, want the session refused as prohibited", err)
 			}
 			conn, err := n.DialContext(ctx, "tcp", testutils.ServeEcho(t, listen(t)).String())
 			if err != nil {
