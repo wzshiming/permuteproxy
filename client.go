@@ -17,7 +17,8 @@ type ClientFuncs struct {
 	Listen       func(ctx context.Context, inner Transport, network, address string) (net.Listener, error)                  // optional; a listener at address on the proxy's side of a stream network, as BIND and a remote forward open
 	ListenPacket func(ctx context.Context, inner Transport, local Network, network, address string) (net.PacketConn, error) // a socket reaching any peer, its own end bound at address through local
 	Peer         func(ctx context.Context, network, address string) (net.Addr, error)                                       // optional; a udp dial's default peer, else its address carried unresolved
-	Derive       map[string]string                                                                                          // optional; base network -> expression over its own networks; Dial's conns must unblock a pending Read on Close
+	Derive       map[string]string                                                                                          // optional; base network -> expression over its own networks, served ahead of Dial and ListenPacket when Networks lists it too; Dial's conns must unblock a pending Read on Close
+	Lossy        Plane                                                                                                      // optional; Packet when ListenPacket's sockets may carry datagrams without their boundaries
 	Close        func() error                                                                                               // optional; releases what NewClient acquired
 }
 
@@ -29,6 +30,9 @@ func (s LayerSpec) client(inner Transport, local Network, opts Options, plane Pl
 		return nil, invalid(err)
 	case funcs == nil:
 		return nil, fmt.Errorf("NewClient returned nil: %w", ErrInvalidChain)
+	}
+	if funcs.Lossy&^Packet != 0 || funcs.Lossy&^(s.Provides|s.Preserves) != 0 {
+		return nil, reject(funcs.Close, fmt.Errorf("Lossy %v is not a Packet plane the layer provides or preserves", funcs.Lossy))
 	}
 	derived, err := s.derive(funcs.Derive)
 	if err != nil {
@@ -48,7 +52,7 @@ func (s LayerSpec) client(inner Transport, local Network, opts Options, plane Pl
 	case funcs.ListenPacket == nil && overPlanes&Packet != 0:
 		return nil, reject(funcs.Close, fmt.Errorf("no ListenPacket for a derivation over %v", Packet))
 	}
-	a := &assembledNetwork{close: closeOnce(funcs.Close, inner), spec: s, plane: plane, derived: derived}
+	a := &assembledNetwork{close: closeOnce(funcs.Close, inner), spec: s, plane: plane, lossy: s.Lossy | funcs.Lossy, derived: derived}
 	a.NetworkFuncs = NetworkFuncs{
 		DialContextFunc: func(ctx context.Context, network, address string) (net.Conn, error) {
 			base, plane := a.admit(network)
@@ -95,6 +99,7 @@ type assembledNetwork struct {
 	dials   sync.WaitGroup // derived dials in flight
 	spec    LayerSpec
 	plane   Plane // what the chain exposes; a network on another plane is refused before it reaches the client
+	lossy   Plane // planes the layer or its client declares Lossy
 	derived map[string]derivation
 }
 
@@ -108,10 +113,10 @@ func (a *assembledNetwork) Close() error {
 	return err
 }
 
-// Lossy reports the networks its client admits on a plane its layer declares Lossy, and those it derives through a lossy expression.
+// Lossy reports the networks its client admits on a plane its layer or the client itself declares Lossy, and those it derives through a lossy expression.
 func (a *assembledNetwork) Lossy(network string) bool {
 	base, plane := a.admit(network)
-	return plane&a.spec.Lossy != 0 || a.derived[base].lossy
+	return plane&a.lossy != 0 || a.derived[base].lossy
 }
 
 // admit maps a network its client lists or derives on a plane the chain exposes to its base name and plane, and any other network to no plane.
@@ -178,11 +183,8 @@ type derivation struct {
 func (s LayerSpec) derive(exprs map[string]string) (map[string]derivation, error) {
 	derived := map[string]derivation{}
 	for _, network := range slices.Sorted(maps.Keys(exprs)) {
-		switch {
-		case !slices.Contains(derivable, network):
+		if !slices.Contains(derivable, network) {
 			return nil, fmt.Errorf("network %q in Derive: not one of the base networks %q", network, derivable)
-		case slices.Contains(s.Networks, network):
-			return nil, fmt.Errorf("network %q in Derive: also listed in Networks", network)
 		}
 		ns, _ := lookupNetwork(network)
 		x, err := checkExpression(exprs[network], ns.AddressKind)

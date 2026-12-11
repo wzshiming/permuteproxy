@@ -25,7 +25,6 @@ import (
 	"github.com/wzshiming/permuteproxy/internal/cmdutils"
 	"github.com/wzshiming/permuteproxy/internal/netutils"
 	"github.com/wzshiming/permuteproxy/internal/protoutils"
-	"github.com/wzshiming/permuteproxy/protocols/netcat"
 )
 
 const (
@@ -50,6 +49,7 @@ var options = []string{
 	"hostkey_data",
 	"hostkey_file",
 	keyUDPCommand,
+	keyUDPRelay,
 	keyAllowExec,
 }
 
@@ -73,30 +73,44 @@ func NewClient(opts permuteproxy.Options) (*permuteproxy.ClientFuncs, error) {
 	if err != nil {
 		return nil, err
 	}
-	udp, ok := opts[keyUDPCommand]
-	if !ok {
-		udp = netcat.DialUDP
+	c := &client{dialer: dialer, relay: relayAuto}
+	udp, commanded := opts[keyUDPCommand]
+	relay, relayed := opts[keyUDPRelay]
+	funcs := &permuteproxy.ClientFuncs{Dial: c.dial, Listen: c.listen, ListenPacket: c.listenPacket, Peer: peer, Close: c.close}
+	switch {
+	case relayed && relay != relayAuto && relay != relayPerl && relay != relayPython3:
+		return nil, fmt.Errorf("%s: %q is not %s, %s or %s", keyUDPRelay, relay, relayAuto, relayPerl, relayPython3)
+	case relayed && commanded:
+		return nil, fmt.Errorf("%s with %s", keyUDPRelay, keyUDPCommand)
+	case relayed:
+		// A relay asked for is the only carrier, so its sockets keep datagram boundaries.
+		c.relay = relay
+	case commanded:
+		if _, err := split(udp); err != nil {
+			return nil, fmt.Errorf("%s: %w", keyUDPCommand, err)
+		}
+		// A command per peer keeps no boundaries, as the derivation through dgram reports.
+		funcs.ListenPacket, funcs.Peer = nil, nil
+		funcs.Derive = map[string]string{"udp": "dgram+cmd:" + udp}
+	default:
+		// A server that runs no relay is reached through netcat, so the sockets promise no boundaries.
+		c.fallback = true
+		funcs.Lossy = permuteproxy.Packet
 	}
-	if _, err := split(udp); err != nil {
-		return nil, fmt.Errorf("%s: %w", keyUDPCommand, err)
-	}
-	c := &client{dialer: dialer}
-	return &permuteproxy.ClientFuncs{
-		Dial:   c.dial,
-		Listen: c.listen,
-		Derive: map[string]string{"udp": "dgram+cmd:" + udp},
-		Close:  c.close,
-	}, nil
+	return funcs, nil
 }
 
 // client dials over one SSH connection, made on first use over the stream inner dials.
 type client struct {
-	dialer *sshproxy.Dialer
-	once   sync.Once
-	closed atomic.Bool
-	mu     sync.Mutex           // orders the dialer's connects and drops
-	held   atomic.Pointer[link] // the connection the dialer holds, if any
-	next   *link                // the connection ProxyDial makes while connect holds mu
+	dialer   *sshproxy.Dialer
+	relay    string      // which udp relay it runs, unless a command carries udp
+	fallback bool        // a server that runs no relay is reached through netcat
+	noRelay  atomic.Bool // the server ran no relay, so none is tried again
+	once     sync.Once
+	closed   atomic.Bool
+	mu       sync.Mutex           // orders the dialer's connects and drops
+	held     atomic.Pointer[link] // the connection the dialer holds, if any
+	next     *link                // the connection ProxyDial makes while connect holds mu
 }
 
 // link is a connection of the client, the bytes read from it and whether a probe of it runs.
@@ -485,12 +499,15 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 	}
 	return &permuteproxy.ServerFuncs{
 		Serve: func(ctx context.Context, ln net.Listener, upstream permuteproxy.Network) error {
-			srv := simple.Server
-			srv.Context = ctx
-			srv.ProxyDial = upstream.DialContext
-			srv.ProxyListen = upstream.Listen
-			srv.BytesPool = netutils.Buffers
-			srv.UserPermissions = func(string) sshd.Permissions { return permissions{exec: allowExec} }
+			// A server holds what it serves, so each Serve has its own, configured as the parsed one.
+			srv := &sshproxy.Server{
+				ServerConfig:    simple.ServerConfig,
+				Context:         ctx,
+				ProxyDial:       upstream.DialContext,
+				ProxyListen:     upstream.Listen,
+				BytesPool:       netutils.Buffers,
+				UserPermissions: func(string) sshd.Permissions { return permissions{exec: allowExec} },
+			}
 			return srv.Serve(ln)
 		},
 	}, nil
