@@ -48,6 +48,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 				ListenConfig: upstream,
 				BytesPool:    netutils.Buffers,
 			}
+			if l := permuteproxy.ServeLogger(ctx); l != nil {
+				conf.Logger = l
+			}
 			proxy, err := anyproxy.NewAnyProxy(ctx, addrs, conf)
 			if err != nil {
 				return err

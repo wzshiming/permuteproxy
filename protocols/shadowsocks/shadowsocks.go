@@ -101,6 +101,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 		srv.Cipher = connCipher
 		srv.ProxyDial = upstream.DialContext
 		srv.BytesPool = netutils.Buffers
+		if l := permuteproxy.ServeLogger(ctx); l != nil {
+			srv.Logger = l
+		}
 		return srv.Serve(ln)
 	}
 	servePacket := func(ctx context.Context, pc net.PacketConn, upstream permuteproxy.Network) error {
@@ -110,6 +113,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 		psrv.ProxyPacket = upstream.ListenPacket
 		psrv.BytesPool = netutils.Buffers
 		psrv.Timeout = time.Minute
+		if l := permuteproxy.ServeLogger(ctx); l != nil {
+			psrv.Logger = l
+		}
 		// The library skips the datagrams it cannot decrypt or parse and closes the outgoing sockets it opened.
 		return psrv.ServePacket(pc)
 	}

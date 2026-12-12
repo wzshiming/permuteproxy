@@ -45,6 +45,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 			srv.ProxyDial = upstream.DialContext
 			srv.Authentication = auth
 			srv.BytesPool = netutils.Buffers
+			if l := permuteproxy.ServeLogger(ctx); l != nil {
+				srv.Logger = l
+			}
 			return srv.Serve(ln)
 		},
 	}, nil

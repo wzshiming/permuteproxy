@@ -49,6 +49,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 			srv.ProxyDial = upstream.DialContext
 			srv.ProxyListenBind = owned.Listen
 			srv.BytesPool = netutils.Buffers
+			if l := permuteproxy.ServeLogger(ctx); l != nil {
+				srv.Logger = l
+			}
 			if username != "" {
 				srv.Authentication = socks4.UserAuth(username)
 			}
