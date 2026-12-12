@@ -102,6 +102,31 @@ func main() {
 }
 ```
 
+### Options
+
+A layer's options go in the URI's query, and its username and password, where it takes them, in the URI's userinfo. An option belongs to the outermost layer that accepts it.
+
+| Layer | Option | Meaning |
+| --- | --- | --- |
+| `http`, `socks4`, `socks4a`, `socks5`, `socks5h`, `any` | `username`, `password` | the credentials the client sends and the server requires; written as `user:pass@`; SOCKS4 has no password, so `socks4` and `socks4a` discard one |
+| `ss`, `shadowsocks` | `encrypto`, `password` | the cipher and its password, written as `method:password@`; with no cipher the traffic is **not encrypted** (`dummy`) |
+| `ssh` | `username`, `password` | the login, written as `user:pass@` |
+| | `identity_file`, `identity_data` | the client's private key, as a path or as base64 |
+| | `hostkey_file`, `hostkey_data` | on the client, the server's public host keys to verify, in `authorized_keys` format: **without them the client accepts any host key**; on the server, its private host key: without it the server makes a new one each time it starts |
+| | `authorized_file`, `authorized_data` | on the server, the public keys allowed to log in, in `authorized_keys` format |
+| | `udp_relay` | `auto`, `perl` or `python3`: carry udp through the relay alone, under that interpreter |
+| | `udp_command` | the command the client runs per udp peer, in place of the relay |
+| | `allow_exec` | `true` lets the server run the commands its clients' sessions ask for, as an `exec:` client and the udp relay of an `ssh` client need; refused without a password or authorized keys |
+| `tls`, `quic` | `tls_server_name` | the name the client verifies the server as; filled from the endpoint's host |
+| | `tls_ca_file` | the PEM certificates the client trusts, in place of the system's |
+| | `tls_skip_verify` | `true` has the client accept any certificate |
+| | `tls_cert_file`, `tls_key_file` | the server's certificate and key |
+| | `tls_self_signed` | `true` has the server make a certificate of its own |
+| `tls` | `tls_acme_host` | the hosts, separated by commas, the server gets certificates for through ACME |
+| | `tls_acme_cache_dir` | where the ACME certificates are kept |
+
+`snappy`, `lz4`, `zstd` and the `dgram` layer take no options.
+
 `NewServer` returns the server instead of running it, and `ClientEngine`, `ServerEngine` and `TransportEngine` build a chain over networks of your own. A network an engine is not given is `DefaultNetwork`, which reaches every registered network by its name, as `DefaultNetwork.DialContext(ctx, "cmd", "ssh -W host:22 jump")` runs a command; use it directly, or wrap it as the base of an engine.
 
 ## License
