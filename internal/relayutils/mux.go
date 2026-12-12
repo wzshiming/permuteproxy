@@ -2,6 +2,7 @@ package relayutils
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/binary"
@@ -46,6 +47,10 @@ const (
 	muxWindow   = 262144
 	muxChunk    = 32768
 	maxMuxFrame = 70000
+
+	// muxKeep bounds the buffer a drained stream keeps for its next data, so that an idle
+	// stream does not hold on to a window's worth.
+	muxKeep = 2 * muxChunk
 
 	// MuxQueue is how many accepted connections wait for Accept before more are refused.
 	MuxQueue = 128
@@ -133,7 +138,8 @@ type Mux struct {
 	name string
 	conn net.Conn
 
-	wmu sync.Mutex // orders frames on conn
+	wmu  sync.Mutex // orders frames on conn
+	wbuf []byte     // the frame send builds, under wmu
 
 	mu      sync.Mutex
 	entries map[uint32]entry
@@ -184,7 +190,9 @@ func (m *Mux) Conn() net.Conn { return m.conn }
 // Done closes once the mux has ended.
 func (m *Mux) Done() <-chan struct{} { return m.dead }
 
-func readMuxFrame(r io.Reader) (byte, uint32, []byte, error) {
+// readMuxFrame reads the next frame into buf, which holds maxMuxFrame bytes; the payload is
+// buf's until the next read.
+func readMuxFrame(r io.Reader, buf []byte) (byte, uint32, []byte, error) {
 	var head [9]byte
 	if _, err := io.ReadFull(r, head[:4]); err != nil {
 		return 0, 0, nil, err
@@ -196,7 +204,7 @@ func readMuxFrame(r io.Reader) (byte, uint32, []byte, error) {
 	if _, err := io.ReadFull(r, head[4:]); err != nil {
 		return 0, 0, nil, err
 	}
-	payload := make([]byte, n-5)
+	payload := buf[:n-5]
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return 0, 0, nil, err
 	}
@@ -206,10 +214,11 @@ func readMuxFrame(r io.Reader) (byte, uint32, []byte, error) {
 // read reports through ready whether the relay said hello, then serves its frames.
 func (m *Mux) read(ready chan<- error) {
 	r := bufio.NewReaderSize(m.conn, 64<<10)
+	buf := make([]byte, maxMuxFrame)
 	err := skipMagic(r, MuxMagic)
 	if err == nil {
 		var kind byte
-		kind, _, _, err = readMuxFrame(r)
+		kind, _, _, err = readMuxFrame(r, buf)
 		if err == nil && kind != 'H' {
 			err = fmt.Errorf("%w: hello of type %q", errFrame, kind)
 		}
@@ -219,7 +228,7 @@ func (m *Mux) read(ready chan<- error) {
 		return
 	}
 	for {
-		kind, id, p, err := readMuxFrame(r)
+		kind, id, p, err := readMuxFrame(r, buf)
 		if err == nil {
 			err = m.frame(kind, id, p)
 		}
@@ -230,6 +239,7 @@ func (m *Mux) read(ready chan<- error) {
 	}
 }
 
+// frame serves one frame; p is the read loop's, so what keeps any of it copies it.
 func (m *Mux) frame(kind byte, id uint32, p []byte) error {
 	if kind == 'A' {
 		if id < 1<<31 || len(p) < 4 {
@@ -322,13 +332,8 @@ func (m *Mux) forget(id uint32, e entry) {
 	m.mu.Unlock()
 }
 
-// send writes one frame.
+// send writes one frame, built in the mux's own buffer so that each frame is one write.
 func (m *Mux) send(kind byte, id uint32, p []byte) error {
-	frame := make([]byte, 9, 9+len(p))
-	binary.BigEndian.PutUint32(frame, uint32(5+len(p)))
-	frame[4] = kind
-	binary.BigEndian.PutUint32(frame[5:], id)
-	frame = append(frame, p...)
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	select {
@@ -336,6 +341,11 @@ func (m *Mux) send(kind byte, id uint32, p []byte) error {
 		return m.err
 	default:
 	}
+	frame := binary.BigEndian.AppendUint32(m.wbuf[:0], uint32(5+len(p)))
+	frame = append(frame, kind)
+	frame = binary.BigEndian.AppendUint32(frame, id)
+	frame = append(frame, p...)
+	m.wbuf = frame
 	if _, err := m.conn.Write(frame); err != nil {
 		m.fail(err)
 		return m.err
@@ -634,7 +644,7 @@ func (c *muxPacket) push(p []byte) error {
 		return fmt.Errorf("%w from %q: %v", errFrame, host, err)
 	}
 	select {
-	case c.recv <- datagram{p[3+p[0]:], net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip.Unmap(), port))}:
+	case c.recv <- datagram{bytes.Clone(p[3+p[0]:]), net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip.Unmap(), port))}:
 	default:
 	}
 	return nil
@@ -751,7 +761,8 @@ type muxStream struct {
 	wmu           sync.Mutex // orders the stream's writes
 
 	mu       sync.Mutex
-	buf      []byte
+	buf      []byte // what the relay sent and Read has not returned, from off
+	off      int
 	ended    bool  // the relay sends no more
 	rerr     error // why, if it failed
 	consumed int   // read since the last W
@@ -785,6 +796,11 @@ func (s *muxStream) end(err error) {
 func (s *muxStream) push(p []byte) {
 	s.mu.Lock()
 	if !s.ended && !s.closing {
+		if s.off > 0 && len(s.buf)+len(p) > cap(s.buf) {
+			// Move what is unread to the front rather than grow past what was read.
+			s.buf = s.buf[:copy(s.buf, s.buf[s.off:])]
+			s.off = 0
+		}
 		s.buf = append(s.buf, p...)
 	}
 	s.mu.Unlock()
@@ -815,11 +831,16 @@ func (s *muxStream) Read(b []byte) (int, error) {
 		case s.closing:
 			s.mu.Unlock()
 			return 0, net.ErrClosed
-		case len(s.buf) > 0:
-			n := copy(b, s.buf)
-			s.buf = s.buf[n:]
-			if len(s.buf) == 0 {
-				s.buf = nil
+		case s.off < len(s.buf):
+			n := copy(b, s.buf[s.off:])
+			s.off += n
+			if s.off == len(s.buf) {
+				s.off = 0
+				if cap(s.buf) > muxKeep {
+					s.buf = nil
+				} else {
+					s.buf = s.buf[:0]
+				}
 			}
 			s.consumed += n
 			var grant int
@@ -828,7 +849,8 @@ func (s *muxStream) Read(b []byte) (int, error) {
 			}
 			s.mu.Unlock()
 			if grant > 0 {
-				s.m.send('W', s.id, binary.BigEndian.AppendUint32(nil, uint32(grant)))
+				var w [4]byte
+				s.m.send('W', s.id, binary.BigEndian.AppendUint32(w[:0], uint32(grant)))
 			}
 			return n, nil
 		case s.ended:
@@ -932,7 +954,7 @@ func (s *muxStream) Close() error {
 	s.cl.Do(func() {
 		s.mu.Lock()
 		s.closing = true
-		s.buf = nil
+		s.buf, s.off = nil, 0
 		s.mu.Unlock()
 		s.rd.Stop()
 		s.wd.Stop()
