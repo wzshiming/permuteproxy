@@ -19,3 +19,20 @@ jobs:
         go-version-file: go.mod
     - name: Run unit tests
       run: go test -race ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        # go.mod names the oldest Go the module builds with; the checks run on the latest
+        # release, whose standard library is what govulncheck should scan.
+        go-version: stable
+    - name: Run go vet
+      run: go vet ./...
+    - name: Run staticcheck
+      run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+    - name: Run govulncheck
+      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

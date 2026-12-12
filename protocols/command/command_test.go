@@ -426,17 +426,6 @@ func TestDialSurvivesContextCancel(t *testing.T) {
 	}
 }
 
-// socketPath stays under the unix socket path limit, which t.TempDir's test-named paths exceed.
-func socketPath(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "nc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return filepath.Join(dir, "s.sock")
-}
-
 func chain(network, address string) permuteproxy.Chain {
 	return permuteproxy.Chain{Endpoint: permuteproxy.Endpoint{Network: network, Address: address}}
 }
