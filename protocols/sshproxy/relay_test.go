@@ -19,6 +19,7 @@ import (
 	"github.com/wzshiming/permuteproxy"
 	"github.com/wzshiming/permuteproxy/internal/cmdutils"
 	"github.com/wzshiming/permuteproxy/internal/netutils"
+	"github.com/wzshiming/permuteproxy/internal/relayutils"
 	"github.com/wzshiming/permuteproxy/internal/testutils"
 )
 
@@ -527,7 +528,7 @@ func TestRelayScriptsExitWithTheirInput(t *testing.T) {
 	for _, mode := range []string{relayPerl, relayPython3} {
 		t.Run(mode, func(t *testing.T) {
 			pc := script(t, mode, "udp", ":0")
-			p := process(t, pc.(*relayConn).conn)
+			p := process(t, pc.(*relayutils.UDPConn).Conn())
 			pc.Close()
 			testutils.Wait(t, p.Done(), "the relay to exit once its input ends")
 		})
