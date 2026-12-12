@@ -13,6 +13,11 @@ var errRunning = errors.New("server already running")
 
 // Server binds its resource on Run and serves it until Close or context cancellation, either of which makes Run return nil.
 type Server struct {
+	// MaxConns, when positive, bounds the stream connections served at once: Accept waits for one
+	// to close before it takes another, which waits in the listener's backlog meanwhile. A Run
+	// reads it as it binds.
+	MaxConns int
+
 	bind  func(ctx context.Context) (io.Closer, error)
 	serve func(ctx context.Context, res io.Closer) error
 
@@ -38,14 +43,15 @@ func newServer[R io.Closer](bind func(ctx context.Context) (R, error), serve fun
 
 // NewServer binds each of listen and listenPacket that is set, all or none, then serves them until the first serve returns.
 func NewServer(listen func(ctx context.Context) (net.Listener, error), listenPacket func(ctx context.Context) (net.PacketConn, error), serveStream func(ctx context.Context, ln net.Listener) error, servePacket func(ctx context.Context, pc net.PacketConn) error) *Server {
-	return newServer(func(ctx context.Context) (*resources, error) {
+	var s *Server
+	s = newServer(func(ctx context.Context) (*resources, error) {
 		res := &resources{}
 		if listen != nil {
 			ln, err := listen(ctx)
 			if err != nil {
 				return nil, err
 			}
-			res.ln = newListener(ln)
+			res.ln = newListener(ln, s.MaxConns)
 		}
 		if listenPacket != nil {
 			pc, err := listenPacket(ctx)
@@ -78,6 +84,7 @@ func NewServer(listen func(ctx context.Context) (net.Listener, error), listenPac
 		}
 		return err
 	})
+	return s
 }
 
 // resources is what a plane server binds; Close is idempotent since serve, Run and Close all reach it.
@@ -181,18 +188,33 @@ func (s *Server) end() {
 // listener closes accepted connections along with itself; the wrapped servers honor the context only after the handshake.
 type listener struct {
 	net.Listener
+	slots  chan struct{} // with a limit, a token per connection held open; nil without one
+	done   chan struct{} // closes with the listener, releasing an Accept that waits for a slot
 	mu     sync.Mutex
 	closed bool
 	conns  map[*conn]struct{}
 }
 
-func newListener(ln net.Listener) *listener {
-	return &listener{Listener: ln, conns: map[*conn]struct{}{}}
+// newListener tracks what ln accepts, holding at most max connections open when max is positive.
+func newListener(ln net.Listener, max int) *listener {
+	l := &listener{Listener: ln, done: make(chan struct{}), conns: map[*conn]struct{}{}}
+	if max > 0 {
+		l.slots = make(chan struct{}, max)
+	}
+	return l
 }
 
 func (l *listener) Accept() (net.Conn, error) {
+	if l.slots != nil {
+		select {
+		case l.slots <- struct{}{}:
+		case <-l.done:
+			return nil, net.ErrClosed
+		}
+	}
 	raw, err := l.Listener.Accept()
 	if err != nil {
+		l.release()
 		return nil, err
 	}
 	c := &conn{Conn: raw, ln: l}
@@ -200,6 +222,7 @@ func (l *listener) Accept() (net.Conn, error) {
 	if l.closed {
 		l.mu.Unlock()
 		raw.Close()
+		l.release()
 		return nil, net.ErrClosed
 	}
 	l.conns[c] = struct{}{}
@@ -214,6 +237,7 @@ func (l *listener) Close() error {
 		return nil
 	}
 	l.closed = true
+	close(l.done)
 	conns := l.conns
 	l.conns = nil
 	l.mu.Unlock()
@@ -224,10 +248,19 @@ func (l *listener) Close() error {
 	return err
 }
 
+// forget drops c, which has closed, and frees its slot.
 func (l *listener) forget(c *conn) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	delete(l.conns, c)
+	l.mu.Unlock()
+	l.release()
+}
+
+// release frees a slot an Accept took, when there is a limit.
+func (l *listener) release() {
+	if l.slots != nil {
+		<-l.slots
+	}
 }
 
 type conn struct {
