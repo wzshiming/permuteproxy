@@ -41,7 +41,13 @@ func ParseURI(raw string) (Chain, error) {
 		c.Endpoint.Network = tokens[len(tokens)-1]
 		tokens = tokens[:len(tokens)-1]
 	}
-	c.Endpoint.Address = address(u, addressKind(c.Endpoint.Network))
+	kind := addressKind(c.Endpoint.Network)
+	c.Endpoint.Address = address(u, kind)
+	if kind == AddressOpaque && u.Opaque == "" && (u.Host != "" || u.Path != "") {
+		// url.Parse reads text after the scheme that starts with '/' as a path, which would leave
+		// the address empty, and an empty command prefix runs where the client does.
+		return Chain{}, fmt.Errorf("uri: an address of %q must not start with '/': %w", c.Endpoint.Network, ErrInvalidChain)
+	}
 	for _, t := range tokens {
 		c.Layers = append(c.Layers, Layer{Scheme: t})
 	}
