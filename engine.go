@@ -105,7 +105,7 @@ func (e ServerEngine) Server(c Chain) (Server, error) {
 		closeIf(inner)
 		return nil, fmt.Errorf("layer %q: serve over %v: %w", scheme, p, ErrUnsupported)
 	}
-	s, err := spec.server(inner, borrowed{orDefault(e.Upstream)}, c.Layers[0].Options.clone())
+	s, err := spec.server(scheme, inner, borrowed{orDefault(e.Upstream)}, c.Layers[0].Options.clone())
 	if err != nil {
 		closeIf(inner)
 		return nil, fmt.Errorf("layer %q: %w", scheme, err)

@@ -508,6 +508,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 				BytesPool:       netutils.Buffers,
 				UserPermissions: func(string) sshd.Permissions { return permissions{exec: allowExec} },
 			}
+			if l := permuteproxy.ServeLogger(ctx); l != nil {
+				srv.Logger = l
+			}
 			return srv.Serve(ln)
 		},
 	}, nil

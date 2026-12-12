@@ -271,6 +271,9 @@ func NewServer(opts permuteproxy.Options) (*permuteproxy.ServerFuncs, error) {
 		srv.ProxyOutgoingListenPacket = upstream.ListenPacket
 		srv.PacketForwardAddress = relayAddress
 		srv.BytesPool = netutils.Buffers
+		if l := permuteproxy.ServeLogger(ctx); l != nil {
+			srv.Logger = l
+		}
 		if username := opts[KeyUsername]; username != "" {
 			srv.Authentication = socks5.UserAuth(username, opts[KeyPassword])
 		}
