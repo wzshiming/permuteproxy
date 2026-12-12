@@ -3,6 +3,7 @@ package permuteproxy
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,9 @@ func (s LayerSpec) accepts(key string) bool {
 		return false
 	}
 	if key == s.UsernameKey || key == s.PasswordKey || key == s.HostKey {
+		return true
+	}
+	if s.NewServer != nil && slices.Contains(serverOptionKeys, key) {
 		return true
 	}
 	for _, o := range s.OptionKeys {

@@ -24,6 +24,9 @@ type ClientFuncs struct {
 
 // client builds over inner the client s.NewClient declares, binding its own end through local and admitting only networks on plane, what the chain exposes.
 func (s LayerSpec) client(inner Transport, local Network, opts Options, plane Plane) (Network, error) {
+	for _, k := range serverOptionKeys {
+		delete(opts, k)
+	}
 	funcs, err := s.NewClient(opts)
 	switch {
 	case err != nil:

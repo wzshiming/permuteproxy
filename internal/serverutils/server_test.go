@@ -785,3 +785,47 @@ func TestPlaneServerBindsOnlyWhatIsSet(t *testing.T) {
 		})
 	}
 }
+
+func TestListenerHoldsAtMostMaxConns(t *testing.T) {
+	inner, err := listenLoopback(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := newListener(inner, 2)
+	defer ln.Close()
+	accepted := make(chan net.Conn, 3)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				close(accepted)
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	for range 3 {
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	first := testutils.Wait(t, accepted, "the first connection")
+	testutils.Wait(t, accepted, "the second connection")
+	select {
+	case <-accepted:
+		t.Fatal("a third connection was accepted while two were open")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Closing a connection twice frees one slot.
+	first.Close()
+	first.Close()
+	testutils.Wait(t, accepted, "the third connection once the first closed")
+
+	// An Accept waiting for a slot returns once the listener closes.
+	ln.Close()
+	if _, ok := <-accepted; ok {
+		t.Fatal("Accept returned a connection after Close")
+	}
+}
