@@ -889,3 +889,51 @@ func TestABindTheUpstreamCannotListenForIsRefused(t *testing.T) {
 	ln.Close()
 	testutils.Wait(t, done, "Serve")
 }
+
+// Both the sockets of a client and the conns of its udp dials wait for a datagram without reading it.
+func TestAssociationWaitsForADatagram(t *testing.T) {
+	addr := serve(t, testutils.System{}, nil)
+	echo := testutils.UDPEcho(t)
+	client := dialer(t, testutils.System{}, addr, nil, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for name, open := range map[string]func() (net.PacketConn, error){
+		"listen": func() (net.PacketConn, error) { return client.ListenPacket(ctx, "udp", ":0") },
+		"dial": func() (net.PacketConn, error) {
+			conn, err := client.DialContext(ctx, "udp", echo.String())
+			if err != nil {
+				return nil, err
+			}
+			return conn.(net.PacketConn), nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pc, err := open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			waited := make(chan error, 1)
+			go func() { waited <- pc.(interface{ WaitRead() error }).WaitRead() }()
+			select {
+			case err := <-waited:
+				if errors.Is(err, errors.ErrUnsupported) {
+					t.Skip("a socket does not tell on this system")
+				}
+				t.Fatalf("WaitRead = %v before there is a datagram", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			if _, err := pc.WriteTo([]byte("ping"), echo); err != nil {
+				t.Fatal(err)
+			}
+			if err := testutils.Wait(t, waited, "the echo"); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 16)
+			pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if n, _, err := pc.ReadFrom(buf); err != nil || string(buf[:n]) != "ping" {
+				t.Fatalf("ReadFrom = %q, %v", buf[:n], err)
+			}
+		})
+	}
+}

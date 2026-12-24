@@ -139,6 +139,7 @@ type association struct {
 	closed  bool
 	control net.Conn
 	socket  net.PacketConn
+	wait    func() error // the socket's
 	udp     *socks5.UDPConn
 	readMu  sync.Mutex
 	writeMu sync.Mutex
@@ -161,7 +162,7 @@ func (a *association) adopt(control net.Conn, socket net.PacketConn) error {
 		a.control = control
 	}
 	if socket != nil {
-		a.socket = socket
+		a.socket, a.wait = socket, netutils.Waiter(socket)
 	}
 	return nil
 }
@@ -200,6 +201,12 @@ func (a *association) ReadFrom(b []byte) (int, net.Addr, error) {
 			return 0, nil, re.error
 		}
 	}
+}
+
+// WaitRead waits until the socket has a datagram, or fails, so that a reader need hold no buffer until then; a ReadFrom
+// may still block, where it skips that datagram. It returns errors.ErrUnsupported where the socket cannot tell.
+func (a *association) WaitRead() error {
+	return a.wait()
 }
 
 func (a *association) WriteTo(b []byte, addr net.Addr) (int, error) {

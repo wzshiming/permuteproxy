@@ -48,7 +48,7 @@ func DialPacket(ctx context.Context, network, address string, listen ListenPacke
 		c.cleanup()
 		return nil, err
 	}
-	c.PacketConn = pc
+	c.PacketConn, c.wait = pc, Waiter(pc)
 	if err := ctx.Err(); err != nil {
 		c.Close()
 		return nil, err
@@ -59,7 +59,7 @@ func DialPacket(ctx context.Context, network, address string, listen ListenPacke
 // WrapPacket presents pc as the conn DialPacket returns: Write reaches remote, Read accepts any
 // source, and it stays a net.PacketConn whose Close closes pc.
 func WrapPacket(pc net.PacketConn, remote net.Addr) net.Conn {
-	return &packetConn{PacketConn: pc, remote: remote, cleanup: func() {}}
+	return &packetConn{PacketConn: pc, wait: Waiter(pc), remote: remote, cleanup: func() {}}
 }
 
 // resolveUDP is net.ResolveUDPAddr with ctx reaching DNS, so a canceled dial stops waiting on it.
@@ -100,6 +100,13 @@ type packetConn struct {
 	remote  net.Addr
 	cleanup func()
 	once    sync.Once
+	wait    func() error
+}
+
+// WaitRead waits until a read would not block, or would fail, so that a reader need hold no buffer until then; it
+// returns errors.ErrUnsupported where the conn under c cannot tell.
+func (c *packetConn) WaitRead() error {
+	return c.wait()
 }
 
 func (c *packetConn) Read(b []byte) (int, error) {
