@@ -1,20 +1,12 @@
 package netutils
 
-import (
-	"errors"
-	"syscall"
-)
+import "errors"
 
-// Waiter returns a func that waits until a read of c would not block, or would fail, without reading: the WaitRead of c,
-// or a wait on its socket. A c that can tell neither way gets one that returns errors.ErrUnsupported.
-func Waiter(c any) func() error {
-	switch c := c.(type) {
-	case interface{ WaitRead() error }:
-		return c.WaitRead
-	case syscall.Conn:
-		if raw, err := c.SyscallConn(); err == nil {
-			return func() error { return waitRaw(raw) }
-		}
+// WaitRead is the WaitRead of c, which waits until a read of c would not block, or would fail, without reading. It returns
+// errors.ErrUnsupported for a c without one, as the sockets of package net are.
+func WaitRead(c any) error {
+	if c, ok := c.(interface{ WaitRead() error }); ok {
+		return c.WaitRead()
 	}
-	return func() error { return errors.ErrUnsupported }
+	return errors.ErrUnsupported
 }

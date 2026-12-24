@@ -18,7 +18,6 @@ require (
 	github.com/wzshiming/sshproxy v0.9.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
-	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -26,6 +25,7 @@ require (
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/wzshiming/trie v0.4.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	lukechampine.com/blake3 v1.5.3 // indirect
 )
