@@ -202,6 +202,12 @@ func (a *association) ReadFrom(b []byte) (int, net.Addr, error) {
 	}
 }
 
+// NetPacketConn returns the socket the datagrams go through, for what only that can do, such as telling when it has one.
+// What is read from or written to it has the socks5 header, and closing it leaves the control conn open.
+func (a *association) NetPacketConn() net.PacketConn {
+	return a.socket
+}
+
 func (a *association) WriteTo(b []byte, addr net.Addr) (int, error) {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()

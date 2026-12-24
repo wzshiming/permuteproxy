@@ -889,3 +889,44 @@ func TestABindTheUpstreamCannotListenForIsRefused(t *testing.T) {
 	ln.Close()
 	testutils.Wait(t, done, "Serve")
 }
+
+// boundBase keeps the last socket it bound.
+type boundBase struct {
+	testutils.System
+	last net.PacketConn
+}
+
+func (b *boundBase) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
+	pc, err := b.System.ListenPacket(ctx, network, address)
+	b.last = pc
+	return pc, err
+}
+
+// The sockets of a client, and the conns of its udp dials below their default peer, give the socket the base bound.
+func TestAssociationGivesItsSocket(t *testing.T) {
+	type wrapper interface{ NetPacketConn() net.PacketConn }
+	base := &boundBase{}
+	client := dialer(t, base, serve(t, testutils.System{}, nil), nil, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pc, err := client.ListenPacket(ctx, "udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	if got := pc.(wrapper).NetPacketConn(); got != base.last {
+		t.Errorf("the association gives %T, want the socket of the base", got)
+	}
+	conn, err := client.DialContext(ctx, "udp", "127.0.0.1:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	association, ok := conn.(wrapper).NetPacketConn().(wrapper)
+	if !ok {
+		t.Fatal("the conn does not give its association")
+	}
+	if got := association.NetPacketConn(); got != base.last {
+		t.Errorf("the association of the conn gives %T, want the socket of the base", got)
+	}
+}

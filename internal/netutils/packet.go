@@ -102,6 +102,12 @@ type packetConn struct {
 	once    sync.Once
 }
 
+// NetPacketConn returns the socket c wraps, for what only that can do, such as telling when it has a datagram. Reading,
+// writing or closing it goes past c.
+func (c *packetConn) NetPacketConn() net.PacketConn {
+	return c.PacketConn
+}
+
 func (c *packetConn) Read(b []byte) (int, error) {
 	n, _, err := c.PacketConn.ReadFrom(b)
 	return n, err
