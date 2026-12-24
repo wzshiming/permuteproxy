@@ -202,10 +202,10 @@ func (a *association) ReadFrom(b []byte) (int, net.Addr, error) {
 	}
 }
 
-// WaitRead waits until the socket has a datagram, or fails, so that a reader need hold no buffer until then; a ReadFrom
-// may still block, where it skips that datagram. It returns errors.ErrUnsupported where the socket cannot tell.
-func (a *association) WaitRead() error {
-	return netutils.WaitRead(a.socket)
+// NetPacketConn returns the socket the datagrams go through, for what only that can do, such as telling when it has one.
+// What is read from or written to it has the socks5 header, and closing it leaves the control conn open.
+func (a *association) NetPacketConn() net.PacketConn {
+	return a.socket
 }
 
 func (a *association) WriteTo(b []byte, addr net.Addr) (int, error) {

@@ -890,58 +890,43 @@ func TestABindTheUpstreamCannotListenForIsRefused(t *testing.T) {
 	testutils.Wait(t, done, "Serve")
 }
 
-// tellingBase binds sockets whose WaitRead returns err.
-type tellingBase struct {
+// boundBase keeps the last socket it bound.
+type boundBase struct {
 	testutils.System
-	err error
+	last net.PacketConn
 }
 
-type tellingSocket struct {
-	net.PacketConn
-	err error
-}
-
-func (s tellingSocket) WaitRead() error { return s.err }
-
-func (b tellingBase) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
+func (b *boundBase) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
 	pc, err := b.System.ListenPacket(ctx, network, address)
-	if err != nil {
-		return nil, err
-	}
-	return tellingSocket{pc, b.err}, nil
+	b.last = pc
+	return pc, err
 }
 
-// Both the sockets of a client and the conns of its udp dials have the WaitRead of the socket below.
-func TestAssociationPassesWaitReadOn(t *testing.T) {
-	addr := serve(t, testutils.System{}, nil)
+// The sockets of a client, and the conns of its udp dials below their default peer, give the socket the base bound.
+func TestAssociationGivesItsSocket(t *testing.T) {
+	type wrapper interface{ NetPacketConn() net.PacketConn }
+	base := &boundBase{}
+	client := dialer(t, base, serve(t, testutils.System{}, nil), nil, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	told := errors.New("told")
-	for _, tt := range []struct {
-		name string
-		base permuteproxy.Network
-		want error
-	}{
-		{"socket that tells", tellingBase{err: told}, told},
-		{"socket that cannot tell", testutils.System{}, errors.ErrUnsupported},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			client := dialer(t, tt.base, addr, nil, true)
-			pc, err := client.ListenPacket(ctx, "udp", ":0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer pc.Close()
-			conn, err := client.DialContext(ctx, "udp", "127.0.0.1:9")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			for _, c := range []any{pc, conn} {
-				if err := c.(interface{ WaitRead() error }).WaitRead(); err != tt.want {
-					t.Errorf("WaitRead of %T = %v, want %v", c, err, tt.want)
-				}
-			}
-		})
+	pc, err := client.ListenPacket(ctx, "udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	if got := pc.(wrapper).NetPacketConn(); got != base.last {
+		t.Errorf("the association gives %T, want the socket of the base", got)
+	}
+	conn, err := client.DialContext(ctx, "udp", "127.0.0.1:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	association, ok := conn.(wrapper).NetPacketConn().(wrapper)
+	if !ok {
+		t.Fatal("the conn does not give its association")
+	}
+	if got := association.NetPacketConn(); got != base.last {
+		t.Errorf("the association of the conn gives %T, want the socket of the base", got)
 	}
 }

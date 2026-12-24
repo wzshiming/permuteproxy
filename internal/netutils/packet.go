@@ -102,10 +102,10 @@ type packetConn struct {
 	once    sync.Once
 }
 
-// WaitRead waits until a read would not block, or would fail, so that a reader need hold no buffer until then; it
-// returns errors.ErrUnsupported where the conn under c cannot tell.
-func (c *packetConn) WaitRead() error {
-	return WaitRead(c.PacketConn)
+// NetPacketConn returns the socket c wraps, for what only that can do, such as telling when it has a datagram. Reading,
+// writing or closing it goes past c.
+func (c *packetConn) NetPacketConn() net.PacketConn {
+	return c.PacketConn
 }
 
 func (c *packetConn) Read(b []byte) (int, error) {
