@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -131,17 +132,14 @@ func (c *client) associate(ctx context.Context, inner permuteproxy.Transport, lo
 }
 
 // association is one UDP association: the control conn keeps it open on the proxy, the socket
-// carries the datagrams with their socks5 headers, and Close ends both exactly once. The library
-// conn assembles and parses datagrams in one read and one write buffer, so ReadFrom and WriteTo are
-// serialized independently; Close and the deadlines bypass the buffers and take neither lock.
+// carries the datagrams with their socks5 headers, and Close ends both exactly once. The reads and
+// writes of the library conn may run concurrently.
 type association struct {
 	mu      sync.Mutex
 	closed  bool
 	control net.Conn
 	socket  net.PacketConn
 	udp     *socks5.UDPConn
-	readMu  sync.Mutex
-	writeMu sync.Mutex
 }
 
 // adopt keeps a conn opened during the handshake, closing it at once if Close already happened.
@@ -188,8 +186,6 @@ func (a *association) Close() error {
 // ReadFrom skips datagrams the library rejects, from another source or without a socks5 header,
 // and returns only the socket's own errors, which socket tags since the library returns them raw.
 func (a *association) ReadFrom(b []byte) (int, net.Addr, error) {
-	a.readMu.Lock()
-	defer a.readMu.Unlock()
 	for {
 		n, addr, err := a.udp.ReadFrom(b)
 		if err == nil {
@@ -202,6 +198,20 @@ func (a *association) ReadFrom(b []byte) (int, net.Addr, error) {
 	}
 }
 
+// ReadFromAddrPort reads as ReadFrom does, without a net.Addr for the source: the zero AddrPort for one the proxy names.
+func (a *association) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
+	for {
+		n, addr, err := a.udp.ReadFromAddrPort(b)
+		if err == nil {
+			return n, addr, nil
+		}
+		var re readError
+		if errors.As(err, &re) {
+			return 0, netip.AddrPort{}, re.error
+		}
+	}
+}
+
 // NetPacketConn returns the socket the datagrams go through, for what only that can do, such as telling when it has one.
 // What is read from or written to it has the socks5 header, and closing it leaves the control conn open.
 func (a *association) NetPacketConn() net.PacketConn {
@@ -209,9 +219,12 @@ func (a *association) NetPacketConn() net.PacketConn {
 }
 
 func (a *association) WriteTo(b []byte, addr net.Addr) (int, error) {
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
 	return a.udp.WriteTo(b, addr)
+}
+
+// WriteToAddrPort writes as WriteTo does, without a net.Addr for the target.
+func (a *association) WriteToAddrPort(b []byte, addr netip.AddrPort) (int, error) {
+	return a.udp.WriteToAddrPort(b, addr)
 }
 
 func (a *association) LocalAddr() net.Addr {
@@ -247,6 +260,18 @@ func (s socket) ReadFrom(b []byte) (int, net.Addr, error) {
 		return n, addr, readError{err}
 	}
 	return n, addr, nil
+}
+
+func (s socket) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
+	n, addr, err := netutils.ReadFromAddrPort(s.PacketConn, b)
+	if err != nil {
+		return n, addr, readError{err}
+	}
+	return n, addr, nil
+}
+
+func (s socket) WriteToAddrPort(b []byte, addr netip.AddrPort) (int, error) {
+	return netutils.WriteToAddrPort(s.PacketConn, b, addr)
 }
 
 // readError marks an error of the socket itself, as opposed to one about a datagram's content.
