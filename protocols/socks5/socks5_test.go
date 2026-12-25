@@ -568,7 +568,8 @@ func TestAssociationNameResolution(t *testing.T) {
 		lookups.Add(1)
 		return nil, errors.New("no dns")
 	})
-	addr := serve(t, newProbe(testutils.System{}), nil)
+	upstream := newProbe(testutils.System{})
+	addr := serve(t, upstream, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	base := newProbe(testutils.System{})
@@ -585,7 +586,16 @@ func TestAssociationNameResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("socks5h: %v", err)
 	}
-	defer conn.Close()
+	// The server opens its own socket, for which it reads the default resolver, only after its reply. The resolver is
+	// put back when the test ends, which has to come after that.
+	defer func() {
+		conn.Close()
+		select {
+		case <-upstream.packetClosed:
+		case <-ctx.Done():
+			t.Error("the server did not close its socket")
+		}
+	}()
 	if lookups.Load() != 0 {
 		t.Fatalf("socks5h resolved the name locally %d times", lookups.Load())
 	}
