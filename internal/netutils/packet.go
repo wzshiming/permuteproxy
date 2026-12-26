@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -106,6 +107,16 @@ type packetConn struct {
 // writing or closing it goes past c.
 func (c *packetConn) NetPacketConn() net.PacketConn {
 	return c.PacketConn
+}
+
+// ReadFromAddrPort reads as ReadFrom does, see [ReadFromAddrPort].
+func (c *packetConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
+	return ReadFromAddrPort(c.PacketConn, b)
+}
+
+// WriteToAddrPort writes as WriteTo does, see [ReadFromAddrPort].
+func (c *packetConn) WriteToAddrPort(b []byte, addr netip.AddrPort) (int, error) {
+	return WriteToAddrPort(c.PacketConn, b, addr)
 }
 
 func (c *packetConn) Read(b []byte) (int, error) {

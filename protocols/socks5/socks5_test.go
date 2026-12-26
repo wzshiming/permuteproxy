@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -567,7 +568,8 @@ func TestAssociationNameResolution(t *testing.T) {
 		lookups.Add(1)
 		return nil, errors.New("no dns")
 	})
-	addr := serve(t, newProbe(testutils.System{}), nil)
+	upstream := newProbe(testutils.System{})
+	addr := serve(t, upstream, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	base := newProbe(testutils.System{})
@@ -584,7 +586,16 @@ func TestAssociationNameResolution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("socks5h: %v", err)
 	}
-	defer conn.Close()
+	// The server opens its own socket, for which it reads the default resolver, only after its reply. The resolver is
+	// put back when the test ends, which has to come after that.
+	defer func() {
+		conn.Close()
+		select {
+		case <-upstream.packetClosed:
+		case <-ctx.Done():
+			t.Error("the server did not close its socket")
+		}
+	}()
 	if lookups.Load() != 0 {
 		t.Fatalf("socks5h resolved the name locally %d times", lookups.Load())
 	}
@@ -900,6 +911,57 @@ func (b *boundBase) ListenPacket(ctx context.Context, network, address string) (
 	pc, err := b.System.ListenPacket(ctx, network, address)
 	b.last = pc
 	return pc, err
+}
+
+// Associations, and the conns of udp dials, carry datagrams with an AddrPort, at the same time from several goroutines.
+func TestAssociationAddrPort(t *testing.T) {
+	type addrPortConn interface {
+		net.PacketConn
+		ReadFromAddrPort(b []byte) (int, netip.AddrPort, error)
+		WriteToAddrPort(b []byte, addr netip.AddrPort) (int, error)
+	}
+	client := dialer(t, testutils.System{}, serve(t, testutils.System{}, nil), nil, true)
+	peer := testutils.UDPEcho(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pc, err := client.ListenPacket(ctx, "udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	conn, err := client.DialContext(ctx, "udp", "127.0.0.1:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	to := netip.MustParseAddrPort(peer.String())
+	for _, c := range []addrPortConn{pc.(addrPortConn), conn.(addrPortConn)} {
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		const writers, perWriter = 4, 10
+		for w := range writers {
+			go func() {
+				for i := range perWriter {
+					if _, err := c.WriteToAddrPort(fmt.Appendf(nil, "%d-%d", w, i), to); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+		}
+		seen := map[string]bool{}
+		buf := make([]byte, 16)
+		for len(seen) < writers*perWriter {
+			n, from, err := c.ReadFromAddrPort(buf)
+			if err != nil || from != to || seen[string(buf[:n])] {
+				t.Fatalf("%T: ReadFromAddrPort = %q from %v, %v, after %d datagrams", c, buf[:n], from, err, len(seen))
+			}
+			seen[string(buf[:n])] = true
+		}
+		stray(t, pc, "x")
+		c.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		if _, _, err := c.ReadFromAddrPort(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("%T: ReadFromAddrPort = %v, want the deadline error", c, err)
+		}
+	}
 }
 
 // The sockets of a client, and the conns of its udp dials below their default peer, give the socket the base bound.

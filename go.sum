@@ -22,8 +22,8 @@ github.com/wzshiming/shadowsocks v0.6.0 h1:1vZiqhrb0CWbOoplXcgIbYw4mq3u6+oPPQssF
 github.com/wzshiming/shadowsocks v0.6.0/go.mod h1:BLd8T7D1UnCIUwTOgojLXRX+LZMornyw7Yx4ZY8AtJA=
 github.com/wzshiming/socks4 v0.6.0 h1:01HOEl33/w27HRcj0OQdU+W3YkzfSTim64vhZ15+gY4=
 github.com/wzshiming/socks4 v0.6.0/go.mod h1:c19LQHNp57wNa9pgZfS5UccD+51N4G0gAIhIf5nGjus=
-github.com/wzshiming/socks5 v0.10.0 h1:gmq2jZJOBPBVys6oBXzY2huIva/1JsKUUv7J4oVEx38=
-github.com/wzshiming/socks5 v0.10.0/go.mod h1:CQfuBXYdbnle2JuBG7eQT+XnyPTeTb8OTVFn4IGHHos=
+github.com/wzshiming/socks5 v0.10.1-0.20261225174912-85db589b8f9f h1:G7ttZcCHfh0D9s3/v54EqRfXr60F5vncHvhYC3+XKUU=
+github.com/wzshiming/socks5 v0.10.1-0.20261225174912-85db589b8f9f/go.mod h1:CQfuBXYdbnle2JuBG7eQT+XnyPTeTb8OTVFn4IGHHos=
 github.com/wzshiming/sshd v0.5.0 h1:opQJa863WYEFDu/WqDcSyYBQ75JdcY6FeqV153KSOq8=
 github.com/wzshiming/sshd v0.5.0/go.mod h1:dWIffbs7EMtLcAqiJNdUljti3zy75O9mNhFD3oIJrks=
 github.com/wzshiming/sshproxy v0.9.0 h1:1ebapGtxUbYJIrzp9Ph+z2toqaS68V5CMVBi1RMMO7k=
