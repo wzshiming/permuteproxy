@@ -2,6 +2,7 @@ package netutils
 
 import (
 	"errors"
+	"io"
 	"net"
 )
 
@@ -80,4 +81,19 @@ func (w *connAddr) RemoteAddr() net.Addr {
 		return w.Conn.RemoteAddr()
 	}
 	return w.remoteAddr
+}
+
+// CopyConn is a conn that copies by itself, as *net.TCPConn does, which on Linux has the system move the bytes between
+// two sockets. A conn that wraps one and embeds it as a net.Conn hides that from io.Copy.
+type CopyConn interface {
+	net.Conn
+	io.ReaderFrom
+	io.WriterTo
+}
+
+// AsCopyConn returns conn as a CopyConn, and whether it is one. What wraps it is to copy by itself only if so: io.Copy
+// would leave the buffer it is given unused for nothing otherwise.
+func AsCopyConn(conn net.Conn) (CopyConn, bool) {
+	c, ok := conn.(CopyConn)
+	return c, ok
 }

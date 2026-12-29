@@ -6,11 +6,13 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/wzshiming/permuteproxy"
+	"github.com/wzshiming/permuteproxy/internal/netutils"
 )
 
 // pipeListener serves in-memory pipes, so each client write reaches the server as one read.
@@ -183,5 +185,46 @@ func TestServeReachesTargetThroughUpstream(t *testing.T) {
 	expect(t, client, "HTTP/1.1 ")
 	if got, want := <-dials, "tcp 127.0.0.1:1"; got != want {
 		t.Fatalf("upstream dial = %q, want %q", got, want)
+	}
+}
+
+func TestSniffConnCopiesByItsConn(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := sniffListener{ln}
+	defer l.Close()
+	const text = "GET / HTTP/1.1\r\n\r\nrest"
+	for _, read := range []int{0, 1, len(text)} {
+		client, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		conn, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, ok := netutils.AsCopyConn(conn); !ok {
+			t.Fatalf("%T of a *net.TCPConn does not copy by itself", conn)
+		}
+		if _, err := io.WriteString(client, text); err != nil {
+			t.Fatal(err)
+		}
+		client.(*net.TCPConn).CloseWrite()
+		head := make([]byte, read)
+		if _, err := io.ReadFull(conn, head); err != nil {
+			t.Fatal(err)
+		}
+		var got strings.Builder
+		n, err := io.Copy(&got, conn)
+		if err != nil || n != int64(got.Len()) {
+			t.Fatalf("Copy = %d, %v for %d bytes", n, err, got.Len())
+		}
+		if s := string(head) + got.String(); s != text {
+			t.Errorf("after reading %d bytes got %q", read, s)
+		}
 	}
 }

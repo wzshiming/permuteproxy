@@ -2,6 +2,7 @@ package anyproxy
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/url"
 	"slices"
@@ -76,7 +77,11 @@ func (l sniffListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sniffConn{Conn: conn}, nil
+	sniffed := &sniffConn{Conn: conn}
+	if inner, ok := netutils.AsCopyConn(conn); ok {
+		return &copySniffConn{sniffConn: sniffed, inner: inner}, nil
+	}
+	return sniffed, nil
 }
 
 // sniffConn holds the first read until it carries a whole prefix or rules every prefix out.
@@ -111,3 +116,34 @@ func (c *sniffConn) Read(p []byte) (int, error) {
 }
 
 func (c *sniffConn) CloseWrite() error { return netutils.CloseWrite(c.Conn) }
+
+// copySniffConn is a sniffConn whose Conn copies by itself.
+type copySniffConn struct {
+	*sniffConn
+	inner netutils.CopyConn
+}
+
+func (c *copySniffConn) ReadFrom(r io.Reader) (int64, error) { return c.inner.ReadFrom(r) }
+
+func (c *copySniffConn) WriteTo(w io.Writer) (n int64, err error) {
+	// What the first read held goes ahead of what the conn copies.
+	for !c.sniffed || len(c.buf) > 0 {
+		buf := make([]byte, maxPrefix)
+		read, err := c.Read(buf)
+		if read > 0 {
+			wrote, err := w.Write(buf[:read])
+			n += int64(wrote)
+			if err != nil {
+				return n, err
+			}
+		}
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
+	copied, err := c.inner.WriteTo(w)
+	return n + copied, err
+}
