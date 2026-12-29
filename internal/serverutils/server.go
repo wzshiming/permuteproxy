@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"sync"
+
+	"github.com/wzshiming/permuteproxy/internal/netutils"
 )
 
 var errRunning = errors.New("server already running")
@@ -244,3 +246,5 @@ func (c *conn) Close() error {
 	})
 	return c.err
 }
+
+func (c *conn) CloseWrite() error { return netutils.CloseWrite(c.Conn) }

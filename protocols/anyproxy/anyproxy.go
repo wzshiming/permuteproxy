@@ -109,3 +109,5 @@ func (c *sniffConn) Read(p []byte) (int, error) {
 	}
 	return c.Conn.Read(p)
 }
+
+func (c *sniffConn) CloseWrite() error { return netutils.CloseWrite(c.Conn) }
