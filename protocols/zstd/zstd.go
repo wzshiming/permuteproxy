@@ -33,5 +33,5 @@ func newCodec(c net.Conn) (protoutils.Codec, error) {
 		c.Close()
 		return protoutils.Codec{}, err
 	}
-	return protoutils.Codec{Reader: r, Writer: w, Flush: w.Flush}, nil
+	return protoutils.Codec{Reader: r, Writer: w, Flush: w.Flush, Close: w.Close}, nil
 }

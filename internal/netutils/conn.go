@@ -1,8 +1,22 @@
 package netutils
 
 import (
+	"errors"
 	"net"
 )
+
+type closeWriter interface {
+	CloseWrite() error
+}
+
+// CloseWrite passes a half-close on to conn, or fails with errors.ErrUnsupported if it has none.
+// A wrapper that embeds a net.Conn hides the CloseWrite of it, so each one a relay may see has its own.
+func CloseWrite(conn net.Conn) error {
+	if cw, ok := conn.(closeWriter); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
 
 // Process is the lifecycle of the subprocess carrying a conn: Done closes once it has been
 // reaped, Err then reports its exit error, Kill terminates it at once.
@@ -16,6 +30,8 @@ type processConn struct {
 	net.Conn
 	Process
 }
+
+func (c *processConn) CloseWrite() error { return CloseWrite(c.Conn) }
 
 // ConnWithProcess makes the Process of inner visible again on a wrapper that embeds only net.Conn.
 func ConnWithProcess(conn, inner net.Conn) net.Conn {
@@ -38,6 +54,8 @@ func (w *connCloser) Close() error {
 	return w.closer()
 }
 
+func (w *connCloser) CloseWrite() error { return CloseWrite(w.Conn) }
+
 func ConnWithAddr(conn net.Conn, localAddr, remoteAddr net.Addr) net.Conn {
 	return ConnWithProcess(&connAddr{Conn: conn, localAddr: localAddr, remoteAddr: remoteAddr}, conn)
 }
@@ -47,6 +65,8 @@ type connAddr struct {
 	localAddr  net.Addr
 	remoteAddr net.Addr
 }
+
+func (w *connAddr) CloseWrite() error { return CloseWrite(w.Conn) }
 
 func (w *connAddr) LocalAddr() net.Addr {
 	if w.localAddr == nil {

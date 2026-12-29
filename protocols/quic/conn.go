@@ -70,6 +70,17 @@ func (c *conn) Write(b []byte) (int, error) {
 	return n, nil
 }
 
+// CloseWrite ends what the peer reads, as a TCP half-close does; what it sends still arrives.
+func (c *conn) CloseWrite() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.closed.Load() {
+		return c.opError("close", net.ErrClosed)
+	}
+	c.stream.CloseWrite()
+	return nil
+}
+
 func (c *conn) opError(op string, err error) error {
 	switch {
 	case c.closed.Load():

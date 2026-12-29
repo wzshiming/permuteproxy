@@ -159,6 +159,7 @@ type boundConn struct {
 
 func (c *boundConn) LocalAddr() net.Addr  { return c.local }
 func (c *boundConn) RemoteAddr() net.Addr { return c.remote }
+func (c *boundConn) CloseWrite() error    { return CloseWrite(c.Conn) }
 
 // Handshake runs do, which talks over conn, for at most timeout and fails once that passes or
 // ctx ends. It interrupts do through a deadline on conn, or by closing a conn that takes none,
