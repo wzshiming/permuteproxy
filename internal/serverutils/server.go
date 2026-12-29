@@ -206,6 +206,9 @@ func (l *listener) Accept() (net.Conn, error) {
 	}
 	l.conns[c] = struct{}{}
 	l.mu.Unlock()
+	if inner, ok := netutils.AsCopyConn(raw); ok {
+		return &copyConn{conn: c, inner: inner}, nil
+	}
 	return c, nil
 }
 
@@ -248,3 +251,13 @@ func (c *conn) Close() error {
 }
 
 func (c *conn) CloseWrite() error { return netutils.CloseWrite(c.Conn) }
+
+// copyConn is a conn whose Conn copies by itself.
+type copyConn struct {
+	*conn
+	inner netutils.CopyConn
+}
+
+func (c *copyConn) ReadFrom(r io.Reader) (int64, error) { return c.inner.ReadFrom(r) }
+
+func (c *copyConn) WriteTo(w io.Writer) (int64, error) { return c.inner.WriteTo(w) }

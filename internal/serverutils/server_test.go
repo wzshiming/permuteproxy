@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wzshiming/permuteproxy/internal/netutils"
 	"github.com/wzshiming/permuteproxy/internal/testutils"
 )
 
@@ -783,5 +784,48 @@ func TestPlaneServerBindsOnlyWhatIsSet(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+// TestServerConnCopiesByItsConn has a conn of the server copy as the *net.TCPConn below does, for a relay between two
+// sockets to be the system's, while one below which nothing copies by itself does not claim to.
+func TestServerConnCopiesByItsConn(t *testing.T) {
+	ln, err := listenLoopback(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := newListener(ln)
+	defer l.Close()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	accepted, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer accepted.Close()
+	if _, ok := netutils.AsCopyConn(accepted); !ok {
+		t.Errorf("%T of a *net.TCPConn does not copy by itself", accepted)
+	}
+	if err := netutils.CloseWrite(accepted); err != nil {
+		t.Errorf("CloseWrite = %v", err)
+	}
+	accepted.Close()
+	if len(l.conns) != 0 {
+		t.Error("the listener holds a closed conn")
+	}
+
+	pipes := &fakeListener{conns: make(chan net.Conn, 1)}
+	pipes.conns <- pipeConn()
+	piped := newListener(pipes)
+	defer piped.Close()
+	conn, err := piped.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := netutils.AsCopyConn(conn); ok {
+		t.Errorf("%T of a pipe copies by itself", conn)
 	}
 }
